@@ -38,6 +38,9 @@ your phone.
 - **reading marks**: long-press the title in the reader to declare "read up to here" or
   "unread from here" — for the days you read the same book somewhere else. The mark stays
   where you put it: it is not re-added when you open the book again
+- **select and copy text**: long-press a word in the reader (pages or scroll), drag the
+  handles, copy it — Japanese too. The selection menu is **Copy** and **Glossary**: the
+  picked fragment lands in the glossary form's "as written" field, ready for its translation
 - **stats that mean something**: pages read, this week, streak in days, minutes, and how much
   of it you spent with her
 - **auto-collections**: the library groups series by title (tomes, "Vol. 3", "fixed" suffixes),

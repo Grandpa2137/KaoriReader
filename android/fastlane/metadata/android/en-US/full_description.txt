@@ -8,6 +8,7 @@ READER
 - library with collections, multi-select, and folder import (one tap for a whole library)
 - full text search inside a book and across the whole library, jumping to the exact line
 - bookmarks with exact position, plus manual "read up to here" / "unread from here" marks that stay where you put them
+- select text to copy it, and send the picked word straight into the translator glossary with one tap
 - built-in text to speech: reads a page aloud and turns the page for you
 - five themes, three fonts, text size, spoiler-safe progress
 - stats: pages, this week, streak, minutes; series are grouped into collections by title

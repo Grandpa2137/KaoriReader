@@ -1,0 +1,8 @@
+0.3.1
+
+- Select text in the reader: long-press a word (pages or scroll), drag the
+  handles, copy it. Works for Japanese too.
+- The selection menu is now Copy + Glossary: the picked fragment goes
+  straight into the glossary form's "as written" field, and there is a
+  paste-from-clipboard button for when you copied it earlier.
+- Page turns still work: a tap turns the page, holding the finger selects.

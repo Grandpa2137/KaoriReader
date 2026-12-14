@@ -2,6 +2,8 @@ package app.kaori.reader.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,12 +30,14 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -46,13 +50,19 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.TextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -60,8 +70,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import app.kaori.reader.data.Book
 import app.kaori.reader.data.BookMeta
 import app.kaori.reader.data.Bookmark
@@ -186,6 +203,8 @@ fun ReaderScreen(
     // Słowniczek tłumacza: nazwy własne i terminy, które mają brzmieć tak samo zawsze.
     var showGlossary by remember { mutableStateOf(false) }
     var glossaryTick by remember { mutableStateOf(0) }
+    // Fragment zaznaczony w tekście — ląduje w polu „as written” formularza słowniczka.
+    var glossarySeed by remember { mutableStateOf("") }
     // Ręczne znaczniki: czytanie na dwóch urządzeniach albo powrót po roku.
     var showMarks by remember { mutableStateOf(false) }
     // Wybór języka docelowego — lista, nie trzy stałe chipy.
@@ -210,6 +229,27 @@ fun ReaderScreen(
         initialFirstVisibleItemScrollOffset = initialScrollOffset,
     )
     val scope = rememberCoroutineScope()
+    // Schowek i własne menu zaznaczania: „Copy” oraz „Glossary” (od razu do formularza).
+    val clipboard = LocalClipboardManager.current
+    val textToolbar = remember {
+        ReaderTextToolbar { copyAction ->
+            scope.launch {
+                copyAction()
+                // Zaznaczenie trafia do schowka — stamtąd bierzemy tekst do formularza.
+                var picked = ""
+                for (i in 0 until 6) {
+                    kotlinx.coroutines.delay(40)
+                    picked = runCatching { clipboard.getText()?.text }
+                        .getOrNull().orEmpty().trim()
+                    if (picked.isNotEmpty()) break
+                }
+                if (picked.isNotEmpty()) {
+                    glossarySeed = picked
+                    showGlossary = true
+                }
+            }
+        }
+    }
     val paginationKey = "${book.id}|${font.id}|$fontSize|$areaW|$areaH|$scrollMode"
 
     // Słowniczek czytamy z dysku tylko wtedy, gdy się zmienił (albo zmieniła się książka).
@@ -421,6 +461,8 @@ fun ReaderScreen(
     }
 
     Box(Modifier.fillMaxSize().background(p.readerBg)) {
+        // Własne menu zaznaczania (Copy / Glossary) zamiast systemowego ActionMode.
+        ReaderSelectionMenu(textToolbar, p)
         Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp),
@@ -624,47 +666,52 @@ fun ReaderScreen(
                     val segs = remember(i, ch.text, ch.images, imagesAtEnd) {
                         scrollSegments(ch.text, imagesFor(ch))
                     }
-                    Column(Modifier.fillMaxWidth()) {
-                        Text(
-                            ch.title,
-                            color = p.textDim,
-                            fontSize = 10.sp,
-                            letterSpacing = 1.0.sp,
-                            modifier = Modifier.padding(
-                                top = if (i == 0) 6.dp else 28.dp,
-                                bottom = 12.dp,
-                            ),
-                        )
-                        // Kawałki tekstu mierzą swoje położenie, ale tylko wtedy, gdy
-                        // są celem skoku — inaczej to zbędna praca przy każdym przewinięciu.
-                        val targeting = seek?.first == i
-                        segs.forEach { seg ->
-                            when (seg) {
-                                is ScrollSeg.Text -> Text(
-                                    seg.text,
-                                    style = style,
-                                    modifier = if (targeting) {
-                                        Modifier.onGloballyPositioned { c ->
-                                            segTop[seg.start] = c.positionInParent().y.toInt()
-                                            segW[seg.start] = c.size.width
-                                        }
-                                    } else Modifier,
+                    // Zaznaczanie tekstu: natywne uchwyty + własne menu (Copy / Glossary).
+                    CompositionLocalProvider(LocalTextToolbar provides textToolbar) {
+                        SelectionContainer {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(
+                                    ch.title,
+                                    color = p.textDim,
+                                    fontSize = 10.sp,
+                                    letterSpacing = 1.0.sp,
+                                    modifier = Modifier.padding(
+                                        top = if (i == 0) 6.dp else 28.dp,
+                                        bottom = 12.dp,
+                                    ),
                                 )
-                                is ScrollSeg.Image -> {
-                                    val bmp = remember(seg.path) {
-                                        android.graphics.BitmapFactory
-                                            .decodeFile(seg.path)?.asImageBitmap()
-                                    }
-                                    if (bmp != null) {
-                                        androidx.compose.foundation.Image(
-                                            bitmap = bmp,
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Fit,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(max = 520.dp)
-                                                .padding(vertical = 10.dp),
+                                // Kawałki tekstu mierzą swoje położenie, ale tylko wtedy, gdy
+                                // są celem skoku — inaczej to zbędna praca przy każdym przewinięciu.
+                                val targeting = seek?.first == i
+                                segs.forEach { seg ->
+                                    when (seg) {
+                                        is ScrollSeg.Text -> Text(
+                                            seg.text,
+                                            style = style,
+                                            modifier = if (targeting) {
+                                                Modifier.onGloballyPositioned { c ->
+                                                    segTop[seg.start] = c.positionInParent().y.toInt()
+                                                    segW[seg.start] = c.size.width
+                                                }
+                                            } else Modifier,
                                         )
+                                        is ScrollSeg.Image -> {
+                                            val bmp = remember(seg.path) {
+                                                android.graphics.BitmapFactory
+                                                    .decodeFile(seg.path)?.asImageBitmap()
+                                            }
+                                            if (bmp != null) {
+                                                androidx.compose.foundation.Image(
+                                                    bitmap = bmp,
+                                                    contentDescription = null,
+                                                    contentScale = ContentScale.Fit,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(max = 520.dp)
+                                                        .padding(vertical = 10.dp),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -674,39 +721,41 @@ fun ReaderScreen(
                 item { Spacer(Modifier.height(48.dp)) }
             }
         } else {
-            PageView(
-                pages = chapterPages,
-                page = safePage,
-                imageOf = { pg ->
-                    val i = pg?.img ?: -1
-                    if (i >= 0) chapterImages.getOrNull(i)?.path else null
-                },
-                onPage = { page = it },
-                onPrev = {
-                    // Lewa krawędź na pierwszej stronie → poprzedni rozdział, ostatnia strona.
-                    if (chapterIndex > 0) {
-                        advanceArmed = true
-                        goToLastPage = true
-                        onChapter(chapterIndex - 1)
-                    }
-                },
-                onNext = {
-                    // Prawa krawędź na ostatniej stronie → następny rozdział, pierwsza strona.
-                    if (chapterIndex < book.chapters.size - 1) {
-                        advanceArmed = true
-                        goToLastPage = false
-                        onChapter(chapterIndex + 1)
-                    }
-                },
-                onSize = { w, h ->
-                    areaW = w
-                    // Klawiatura zwęża okno — nie pozwól jej w tle przeliczyć paginacji.
-                    areaH = if (showSearch || showBookmarks) maxOf(areaH, h) else h
-                },
-                style = style,
-                p = p,
-                modifier = Modifier.weight(1f),
-            )
+            CompositionLocalProvider(LocalTextToolbar provides textToolbar) {
+                PageView(
+                    pages = chapterPages,
+                    page = safePage,
+                    imageOf = { pg ->
+                        val i = pg?.img ?: -1
+                        if (i >= 0) chapterImages.getOrNull(i)?.path else null
+                    },
+                    onPage = { page = it },
+                    onPrev = {
+                        // Lewa krawędź na pierwszej stronie → poprzedni rozdział, ostatnia strona.
+                        if (chapterIndex > 0) {
+                            advanceArmed = true
+                            goToLastPage = true
+                            onChapter(chapterIndex - 1)
+                        }
+                    },
+                    onNext = {
+                        // Prawa krawędź na ostatniej stronie → następny rozdział, pierwsza strona.
+                        if (chapterIndex < book.chapters.size - 1) {
+                            advanceArmed = true
+                            goToLastPage = false
+                            onChapter(chapterIndex + 1)
+                        }
+                    },
+                    onSize = { w, h ->
+                        areaW = w
+                        // Klawiatura zwęża okno — nie pozwól jej w tle przeliczyć paginacji.
+                        areaH = if (showSearch || showBookmarks) maxOf(areaH, h) else h
+                    },
+                    style = style,
+                    p = p,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
 
             Row(
@@ -1110,7 +1159,7 @@ fun ReaderScreen(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(p.uiSurface)
-                                .clickable { showGlossary = true }
+                                .clickable { glossarySeed = ""; showGlossary = true }
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -1214,7 +1263,8 @@ fun ReaderScreen(
 
         // --- słowniczek tłumacza: nazwy własne i terminy ---
         if (showGlossary) {
-            var from by remember { mutableStateOf("") }
+            // „as written” startuje z zaznaczenia w tekście (albo pusty, gdy otwieramy z tłumacza).
+            var from by remember { mutableStateOf(glossarySeed) }
             var to by remember { mutableStateOf("") }
             var asGlobal by remember { mutableStateOf(false) }
             AlertDialog(
@@ -1287,6 +1337,26 @@ fun ReaderScreen(
                                 singleLine = true,
                                 label = { Text("translation", fontSize = 9.sp) },
                                 modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(p.uiSurface)
+                                    .clickable {
+                                        val clip = runCatching { clipboard.getText()?.text }
+                                            .getOrNull().orEmpty().trim()
+                                        if (clip.isNotEmpty()) from = clip
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                            ) { Text("📋 paste original", color = p.textMuted, fontSize = 9.5.sp) }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "select in the text → Copy → paste here",
+                                color = p.textDim,
+                                fontSize = 8.5.sp,
                             )
                         }
                         Spacer(Modifier.height(8.dp))
@@ -1586,7 +1656,65 @@ private fun PageView(
     p: KaoriPalette,
     modifier: Modifier,
 ) {
-    Box(modifier.fillMaxSize()) {
+    Box(
+        modifier
+            .fillMaxSize()
+            // Tap = przewrócenie strony. Celowo NIE konsumujemy zdarzeń: przytrzymanie
+            // musi dojść do zaznaczania tekstu pod spodem (uchwyty + własne menu).
+            .pointerInput(pages, page) {
+                val boxW = size.width
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startX = down.position.x
+                    val startY = down.position.y
+                    var released = false
+                    var longPress = false
+                    var endX = startX
+                    var endY = startY
+                    while (true) {
+                        val ev = awaitPointerEvent()
+                        val c = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!c.pressed) {
+                            released = true
+                            endX = c.position.x
+                            endY = c.position.y
+                            // Palec bez ruchu nie generuje zdarzeń — długie przytrzymanie
+                            // widać dopiero po czasie trwania przy puszczeniu.
+                            if (c.uptimeMillis - down.uptimeMillis >
+                                viewConfiguration.longPressTimeoutMillis
+                            ) {
+                                longPress = true
+                            }
+                            break
+                        }
+                        if (c.uptimeMillis - down.uptimeMillis >
+                            viewConfiguration.longPressTimeoutMillis
+                        ) {
+                            longPress = true
+                            break
+                        }
+                    }
+                    if (released && !longPress) {
+                        val moved = kotlin.math.hypot(
+                            (endX - startX).toDouble(),
+                            (endY - startY).toDouble(),
+                        )
+                        if (moved <= viewConfiguration.touchSlop) {
+                            when {
+                                startX < boxW * 0.34f ->
+                                    if (page > 0) onPage(page - 1) else onPrev()
+                                startX > boxW * 0.66f ->
+                                    if (pages != null && page < pages.lastIndex) {
+                                        onPage(page + 1)
+                                    } else {
+                                        onNext()
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    ) {
         Box(
             Modifier
                 .fillMaxSize()
@@ -1612,23 +1740,120 @@ private fun PageView(
                     }
                 }
             } else {
-                Text(cur?.text ?: "…", style = style)
+                // Zaznaczanie i kopiowanie tekstu strony (długie przytrzymanie).
+                SelectionContainer {
+                    Text(cur?.text ?: "…", style = style)
+                }
             }
         }
+    }
+}
 
-        Row(Modifier.fillMaxSize()) {
-            Box(
-                Modifier.weight(1f).fillMaxHeight().clickable {
-                    if (page > 0) onPage(page - 1) else onPrev()
-                }
-            )
-            Box(Modifier.weight(1.2f).fillMaxHeight())
-            Box(
-                Modifier.weight(1f).fillMaxHeight().clickable {
-                    if (pages != null && page < pages.lastIndex) onPage(page + 1) else onNext()
-                }
-            )
+/**
+ * Menu zaznaczania tekstu w czytniku — zamiast systemowego ActionMode.
+ * Dzięki temu zaznaczony fragment można od razu podać słowniczkowi tłumacza.
+ */
+private class ReaderTextToolbar(
+    private val onGlossary: (copy: () -> Unit) -> Unit,
+) : TextToolbar {
+    var visible by mutableStateOf(false)
+        private set
+    var anchor by mutableStateOf(Rect.Zero)
+        private set
+    private var copyAction: (() -> Unit)? = null
+    private var selectAllAction: (() -> Unit)? = null
+
+    override fun showMenu(
+        rect: Rect,
+        onCopyRequested: (() -> Unit)?,
+        onPasteRequested: (() -> Unit)?,
+        onCutRequested: (() -> Unit)?,
+        onSelectAllRequested: (() -> Unit)?,
+    ) {
+        anchor = rect
+        copyAction = onCopyRequested
+        selectAllAction = onSelectAllRequested
+        visible = true
+    }
+
+    override fun hide() {
+        visible = false
+    }
+
+    override val status: TextToolbarStatus
+        get() = if (visible) TextToolbarStatus.Shown else TextToolbarStatus.Hidden
+
+    /** Skopiuj zaznaczenie do schowka i schowaj menu. */
+    fun copy() {
+        copyAction?.invoke()
+        hide()
+    }
+
+    /** Oddaj zaznaczenie słowniczkowi: kopiujemy do schowka i wołamy `onGlossary`. */
+    fun toGlossary() {
+        val act = copyAction
+        hide()
+        onGlossary { act?.invoke() }
+    }
+
+    fun selectAll() {
+        selectAllAction?.invoke()
+    }
+}
+
+/** Pływające menu nad zaznaczeniem: „Copy” i „Glossary”. */
+@Composable
+private fun ReaderSelectionMenu(toolbar: ReaderTextToolbar, p: KaoriPalette) {
+    if (!toolbar.visible) return
+    Popup(
+        popupPositionProvider = object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize,
+            ): IntOffset {
+                val x = (toolbar.anchor.center.x - popupContentSize.width / 2f).toInt()
+                    .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+                val y = (toolbar.anchor.top - popupContentSize.height - 10).toInt()
+                return IntOffset(x, y.coerceAtLeast(0))
+            }
+        },
+        properties = PopupProperties(focusable = false),
+        onDismissRequest = { toolbar.hide() },
+    ) {
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(p.uiSurfaceRaised)
+                .padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SelectionMenuItem("Copy", p, strong = false) { toolbar.copy() }
+            SelectionMenuItem("Glossary", p, strong = true) { toolbar.toGlossary() }
         }
+    }
+}
+
+@Composable
+private fun SelectionMenuItem(
+    label: String,
+    p: KaoriPalette,
+    strong: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(9.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text(
+            label,
+            color = if (strong) p.accent else p.text,
+            fontSize = 12.sp,
+            fontWeight = if (strong) FontWeight.Medium else FontWeight.Normal,
+        )
     }
 }
 
