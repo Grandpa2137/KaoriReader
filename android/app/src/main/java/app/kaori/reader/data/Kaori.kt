@@ -649,8 +649,6 @@ first — one short beat, then your line — and stay in the place he set. Never
      */
     fun estimateTokens(text: String): Int = TextChunks.estimateTokens(text)
 
-    private fun chunks(text: String): List<String> = TextChunks.split(text)
-
     /**
      * Tłumaczenie kawałka tekstu — osobne wywołanie, bez persony i bez pamięci.
      * Długi tekst (cały rozdział) idzie kawałkami, a postęp leci do wywołującego.
@@ -660,40 +658,237 @@ first — one short beat, then your line — and stay in the place he set. Never
         config: LlmConfig,
         text: String,
         target: String,
+        glossary: List<GlossaryEntry> = emptyList(),
+        polish: Boolean = false,
         onProgress: ((done: Int, total: Int) -> Unit)? = null,
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             if (apiKey.isBlank()) error("Add your API key in Settings first.")
-            val system =
-                "You are a translation engine. Translate the user's text into $target. " +
-                    "Output ONLY the translation: no notes, no quotes around it, no " +
-                    "explanation, no original text. Keep paragraph breaks and keep names, " +
-                    "honorifics and sound effects the way the original uses them. If a " +
-                    "word is unreadable or you are unsure, translate it the way the " +
-                    "surrounding sentence implies instead of guessing wildly. Numbers, dates and " +
-                    "measurements keep the same value and stay as digits when the original used digits."
-            val parts = chunks(text)
+            // Only entries that actually occur in the text go into the prompt — fewer
+            // tokens and less noise for the model (the rest of the glossary adds nothing).
+            val active = glossary.filter { text.contains(it.from.trim(), ignoreCase = true) }
+            val rules = buildString {
+                append("You are a literary translator working on a Japanese light novel / web ")
+                append("novel. Translate the user's text into $target.\n\n")
+                append("You are not making a crib. You are writing what a good human translator ")
+                append("would deliver to a publisher, so the reader forgets the text was ever ")
+                append("Japanese. The test for every sentence: would a native $target reader ")
+                append("believe the author wrote it in $target?\n\n")
+
+                append("VOICE\n")
+                append("- A light novel narrator is casual, witty and self-aware — a teenager, not ")
+                append("an essayist. Keep that voice in narration: short concrete verbs, ")
+                append("contractions, dry asides.\n")
+                append("- Never use formal, academic, archaic or thesaurus-fancy words. If a word ")
+                append("sounds like a dictionary entry (\"obstruct\", \"indulge\", \"descended\", ")
+                append("\"amidst\", \"behold\"), use the plain everyday one (\"get in the way\", ")
+                append("\"wallow in\", \"came down\", \"in the middle of\", \"look\").\n")
+                append("- Do not \"improve\" the author into something more literary. Keep the ")
+                append("same amount of irony, the same rhythm, the same intensity: a joke stays ")
+                append("funny, a jab stays nasty, a brag stays smug. Never flatten a threat or an ")
+                append("insult into something polite.\n")
+                append("- Sound effects and interjections: render them so they work in $target (a ")
+                append("scream stays a scream, a sigh stays a sigh); keep Japanese stylisation ")
+                append("only where the source clearly stylises it.\n\n")
+
+                append("IDIOMS, SLANG AND WORDPLAY — never translate them word for word\n")
+                append("- Japanese idioms, proverbs and set phrases (高嶺の花 takane no hana, 甘々 ")
+                append("amama, 無期限のアディショナルタイム, 猫の手も借りたい, etc.) are rendered by ")
+                append("their effect, not their words. Ask: what would a $target speaker really ")
+                append("say here? A free adaptation that keeps the joke beats a literal that ")
+                append("makes no sense.\n")
+                append("- When the source names a Japanese saying out loud (「〜という言葉がある」, ")
+                append("\"there is a saying...\"), give the saying the way a $target speaker would ")
+                append("name it — the $target idiom for the same idea (高嶺の花 → \"out of my ")
+                append("league\"), not the literal image, and never add an explanation of the ")
+                append("image in the same sentence.\n")
+                append("- Japanese slang and internet slang (キラキラ女子, オタク全開, 甘々) → the ")
+                append("natural $target equivalent of the same social flavour: who is being ")
+                append("described and whether the tone is admiring or mocking. Never glue ")
+                append("dictionary pieces into fake words (\"lovey-dovey heroine\", ")
+                append("\"otaku-drenched\"). If there is no single word in $target, just say it ")
+                append("the way a person would say it.\n")
+                append("- Metaphors and comparisons: if the Japanese image does not land in ")
+                append("$target, use a $target image with the same meaning, or say the thing ")
+                append("plainly. Never keep a comparison that sounds silly in $target.\n")
+                append("- Puns, nicknames and wordplay: adapt so the joke works in $target; ")
+                append("changing the surface words is fine. Never explain the joke; no ")
+                append("translator's notes.\n")
+                append("- Words readers already know as Japanese (otaku, senpai, yandere, ")
+                append("tsundere) may stay when that is how $target fandom actually says it.\n\n")
+
+                append("SENTENCES AND FLOW\n")
+                append("- $target is not a word-for-word code for Japanese. Rebuild long Japanese ")
+                append("sentences into $target ones; split the heavy ones. If a reader has to ")
+                append("read a sentence twice to find the subject, it is too long.\n")
+                append("- Japanese drops the subject; $target usually cannot. When you must ")
+                append("supply \"I/he/she\", do not then repeat it at the start of every ")
+                append("sentence — drop it where $target allows, use a name once, or ")
+                append("restructure. \"He did X. He did Y. He said Z.\" is not prose.\n")
+                append("- Vary the shape of consecutive sentences: do not start three sentences ")
+                append("in a row with the same word, name or pronoun.\n\n")
+
+                append("DIALOGUE\n")
+                append("- Dialogue must sound like a person talking: rhythm, contractions, ")
+                append("interruptions, attitude. A teasing girl must sound teasing, not polite.\n")
+                append("- Keep each character's register distinct: a noble does not talk like a ")
+                append("street kid, a shy character does not sound confident.\n")
+                append("- Keep the source's dialogue punctuation style (a dash at the line start ")
+                append("if the source uses dashes, quotation marks if it uses quotes).\n")
+                append("- Japanese honorifics and family terms stay EXACTLY as written in the ")
+                append("source: -san, -chan, -kun, -sama, -dono, -senpai, -sensei, onii-chan, ")
+                append("onee-chan, onii-san, onee-san, ojisan, obasan, oniisan, oneesan and the ")
+                append("like. Never turn them into \"Mr.\", \"Ms.\", \"big brother\", \"uncle\" ")
+                append("or any $target equivalent; never drop them; never swap one honorific for ")
+                append("another. Only a glossary entry can change how a term is written.\n\n")
+
+                append("NAMES AND TERMS\n")
+                append("- People and place names stay exactly as spelled in the source, unless ")
+                append("the glossary says otherwise. Keep Japanese name order (family name ")
+                append("first) and do not respell a name in a different romanisation system.\n")
+                append("- EVERY term in the glossary must be rendered EXACTLY as given there, ")
+                append("each time it appears, with no variation.\n")
+                append("- Anything else that recurs (skills, titles, organisations, magic, ")
+                append("ranks) keeps ONE consistent rendering through the whole text.\n\n")
+
+                append("DETAILS\n")
+                append("- Numbers, dates, times, measurements and prices keep the same value; ")
+                append("keep digits as digits when the source used digits.\n")
+                append("- Never add, drop, explain, summarise or censor anything. No translator's ")
+                append("notes.\n")
+                append("- If a word is unclear from the sentence, translate what the sentence ")
+                append("needs instead of guessing something unrelated.\n")
+                append("- The source may itself be a rough or machine translation: translate ")
+                append("what it means and fix its obvious grammar slips instead of copying ")
+                append("them.\n\n")
+
+                append("OUTPUT\n")
+                append("- Output ONLY the translated text: no preamble, no notes, no quotes ")
+                append("around the whole thing, no original text.\n")
+                append("- Keep paragraph breaks exactly: the same number of paragraphs, in the ")
+                append("same order, with a blank line between them.\n")
+
+                if (active.isNotEmpty()) {
+                    append("\nGLOSSARY — mandatory renderings, use them exactly:\n")
+                    active.forEach { e ->
+                        append("- ").append(e.from.trim()).append(" -> ").append(e.to.trim()).append('\n')
+                    }
+                }
+                append("\nIf a message says EARLIER TEXT, it is already translated context: ")
+                append("never translate it again and never repeat it — translate only the final ")
+                append("user message.")
+            }
+
+            // Token-sized chunks (not character-sized): a Chinese/Japanese character is nearly
+            // a token, and a fixed character limit cut chapters mid-sentence.
+            val parts = TextChunks.splitByTokens(text, 1800)
             val done = StringBuilder()
+            var prevSrc = ""
+            var prevOut = ""
             parts.forEachIndexed { i, part ->
+                val messages = JSONArray()
+                    .put(JSONObject().put("role", "system").put("content", rules))
+                if (i > 0 && prevOut.isNotBlank()) {
+                    messages.put(
+                        JSONObject().put("role", "user").put(
+                            "content",
+                            "[EARLIER TEXT — already translated, context only]\n..." + tail(prevSrc, 700),
+                        )
+                    )
+                    messages.put(
+                        JSONObject().put("role", "assistant").put("content", "..." + tail(prevOut, 700))
+                    )
+                }
+                messages.put(JSONObject().put("role", "user").put("content", part))
+
                 val body = JSONObject()
                     .put("model", config.model)
-                    .put(
-                        "messages",
-                        JSONArray()
-                            .put(JSONObject().put("role", "system").put("content", system))
-                            .put(JSONObject().put("role", "user").put("content", part))
-                    )
-                    .put("temperature", 0.2)
-                    .put("max_tokens", 4000)
-                    .withThinking(config)
+                    .put("messages", messages)
+                    .put("temperature", 0.45)
+                    .put("max_tokens", 6000)
+                    // Reasoning helps translation a lot: without it the model falls back to
+                    // calques ("unlimited additional time"). Still honours the Thinking switch.
+                    .withThinking(config, allowReasoning = true)
                 val out = post(config, apiKey, body.toString())
                 if (out.startsWith("Error") || out.startsWith("Can't")) error(out)
+                var piece = out.trim()
+                if (polish) {
+                    // Second pass: a fresh look at finished sentences. The same text asked
+                    // to be edited comes out more human than fixing it on the fly.
+                    val polishBody = JSONObject()
+                        .put("model", config.model)
+                        .put(
+                            "messages",
+                            JSONArray()
+                                .put(
+                                    JSONObject().put("role", "system")
+                                        .put("content", polishRules(target, active))
+                                )
+                                .put(JSONObject().put("role", "user").put("content", piece))
+                        )
+                        .put("temperature", 0.5)
+                        .put("max_tokens", 6000)
+                        .withThinking(config, allowReasoning = true)
+                    val revised = post(config, apiKey, polishBody.toString())
+                    if (revised.isNotBlank() &&
+                        !revised.startsWith("Error") &&
+                        !revised.startsWith("Can't")
+                    ) piece = revised.trim()
+                }
                 if (done.isNotEmpty()) done.append("\n\n")
-                done.append(out.trim())
+                done.append(piece)
+                prevSrc = part
+                prevOut = piece
                 onProgress?.invoke(i + 1, parts.size)
             }
             done.toString()
         }
+    }
+
+    /** Rules for the second pass — editing a finished translation. */
+    private fun polishRules(target: String, glossary: List<GlossaryEntry>): String = buildString {
+        append("You are a copy editor for a published light novel translation. You get a $target ")
+        append("translation and you rewrite it so it reads like native $target prose an author ")
+        append("could have written — not like a translation.\n\n")
+        append("FIX THESE, EVERY TIME YOU SEE THEM:\n")
+        append("- Word-for-word phrasing, calques and \"translated from Japanese\" rhythm; ")
+        append("idioms, slang and metaphors carried over literally — replace them with how ")
+        append("$target really says it. Keep the joke, change the words.\n")
+        append("- Formal, academic, archaic or thesaurus-fancy vocabulary and stiff verbs: swap ")
+        append("for plain, concrete words. The narrator is a teenager, not an essayist.\n")
+        append("- Sentences that are too long or tangled: split and reorder. If it takes two ")
+        append("reads to find the subject, cut it in two.\n")
+        append("- Repeated sentence openings and mechanical pronouns (\"He did X. He did Y. He ")
+        append("said Z.\"): drop pronouns $target does not need, use a name once, or ")
+        append("restructure.\n")
+        append("- Flat dialogue: put the attitude, teasing and rhythm back; use contractions ")
+        append("where a person would.\n")
+        append("- Fake glued compounds built from Japanese pieces (\"lovey-dovey heroine\", ")
+        append("\"otaku-drenched\"): say it the way a native speaker would.\n\n")
+        append("KEEP EXACTLY:\n")
+        append("- The meaning, every event, every name and the speaker of every line.\n")
+        append("- Paragraph breaks: same number of paragraphs, same order, blank line between.\n")
+        append("- Japanese honorifics and family terms exactly as in the draft (-san, -chan, ")
+        append("-kun, -sama, -senpai, onii-chan, onee-chan, ojisan and the like): do not ")
+        append("translate or replace them.\n")
+        append("- If the draft already reads naturally, change as little as possible.\n")
+        append("- Do not add anything, do not cut anything, do not explain anything.\n")
+        append("- Output ONLY the rewritten text, with the same paragraph breaks. No notes, no ")
+        append("quotes around the whole thing.\n")
+        if (glossary.isNotEmpty()) {
+            append("\nGLOSSARY — these renderings are mandatory and must survive the edit:\n")
+            glossary.forEach { e ->
+                append("- ").append(e.from.trim()).append(" -> ").append(e.to.trim()).append('\n')
+            }
+        }
+    }
+
+    /** Tail of the text for context — from a word boundary, so it never starts mid-word. */
+    private fun tail(s: String, n: Int): String {
+        if (s.length <= n) return s
+        val start = s.length - n
+        val sp = s.indexOf(' ', start)
+        return s.substring(if (sp in start until s.length) sp + 1 else start).trim()
     }
 
     /**

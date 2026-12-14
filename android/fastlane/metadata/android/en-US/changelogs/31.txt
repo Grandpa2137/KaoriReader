@@ -1,0 +1,10 @@
+0.3.0
+
+- Translation reads like a light novel, not MTL: idioms and slang by
+  meaning, narrator voice kept, lively dialogue, long sentences rebuilt.
+  Names and honorifics (onii-chan, senpai, -san) stay as written.
+- Translator glossary: pin a term once, per book or all books.
+- Copy-edit pass on by default (2x cost); translation thinks first.
+- Illustrations: fixed duplicate-image bug; new setting puts them at
+  the end of a chapter.
+- "Mark unread from here" stays undone.

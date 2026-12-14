@@ -26,6 +26,12 @@ data class ReadingProgress(
     val scrollOffset: Int = 0,
     /** Przeczytane zakresy w znakach całej książki — po nich Kaori wie, do czego wolno jej czytać. */
     val read: List<IntRange> = emptyList(),
+    /**
+     * Czy wpis przeszedł już migrację zakresów. Bez tego `seedRead` nie odróżniał
+     * książki sprzed zakresów od książki, której znaczniki użytkownik właśnie cofnął,
+     * i po każdym otwarciu zaznaczał rozdział na nowo.
+     */
+    val readInit: Boolean = true,
 ) {
     val percent: Float
         get() = if (pages <= 0) 0f else ((addr + 1).toFloat() / pages * 100f).coerceIn(0f, 100f)
@@ -59,13 +65,17 @@ object ProgressStore {
         val obj = JSONObject(text)
         return obj.keys().asSequence().associateWith { key ->
             val o = obj.getJSONObject(key)
+            val read = readFrom(o.optJSONArray("rr"))
             ReadingProgress(
                 chapter = o.optInt("c"),
                 addr = o.optInt("a"),
                 pages = o.optInt("n"),
                 updated = o.optLong("t"),
                 scrollOffset = o.optInt("so"),
-                read = readFrom(o.optJSONArray("rr")),
+                read = read,
+                // stary plik bez "ri": wpis z zakresami jest już po migracji,
+                // pusty jeszcze nie (dostanie zakresy raz, przy pierwszym otwarciu)
+                readInit = o.optBoolean("ri", false) || read.isNotEmpty(),
             )
         }
     }
@@ -78,7 +88,7 @@ object ProgressStore {
         synchronized(lock) {
             val all = load(context).toMutableMap()
             val old = all[bookId] ?: return
-            all[bookId] = old.copy(read = ranges, updated = System.currentTimeMillis())
+            all[bookId] = old.copy(read = ranges, readInit = true, updated = System.currentTimeMillis())
             writeAll(context, all)
         }
     }
@@ -94,7 +104,7 @@ object ProgressStore {
                 k,
                 JSONObject().put("c", v.chapter).put("a", v.addr).put("n", v.pages)
                     .put("t", v.updated).put("so", v.scrollOffset)
-                    .put("rr", readTo(v.read))
+                    .put("rr", readTo(v.read)).put("ri", v.readInit)
             )
         }
         runCatching { AtomicJson.write(target, obj.toString()) }
@@ -107,7 +117,12 @@ object ProgressStore {
             // nie nadpisuj świeższego wpisu
             if (old != null && old.updated > p.updated) return
             // Przeczytane zakresy tylko rosną — zwykły zapis pozycji nie może ich skasować.
-            val entry = if (old != null) p.copy(read = ReadRanges.union(old.read, p.read)) else p
+            val entry = if (old != null) {
+                p.copy(
+                    read = ReadRanges.union(old.read, p.read),
+                    readInit = p.readInit || old.readInit,
+                )
+            } else p
             all[bookId] = entry
             writeAll(context, all)
         }

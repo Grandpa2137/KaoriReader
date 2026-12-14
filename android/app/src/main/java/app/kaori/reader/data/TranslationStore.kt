@@ -24,21 +24,29 @@ object TranslationStore {
 
     private fun root(ctx: Context): File = ctx.filesDir
 
-    private fun key(text: String): String {
+    private fun key(text: String, extra: String): String {
         val md = MessageDigest.getInstance("SHA-1")
-        val bytes = md.digest(text.toByteArray(Charsets.UTF_8))
+        // extra = wersja promptu + słowniczek: zmiana zasad tłumaczenia albo terminu
+        // musi unieważnić stary wpis, inaczej wracałoby tłumaczenie według starych reguł
+        val bytes = md.digest((extra + "\u0000" + text).toByteArray(Charsets.UTF_8))
         return bytes.joinToString("") { "%02x".format(it) }.take(20)
     }
 
-    private fun file(root: File, bookId: String, lang: String, text: String) =
-        File(dir(root, bookId), "${lang.lowercase()}_${key(text)}.txt")
+    private fun file(root: File, bookId: String, lang: String, text: String, extra: String) =
+        File(dir(root, bookId), "${lang.lowercase()}_${key(text, extra)}.txt")
 
-    fun get(ctx: Context, bookId: String, lang: String, text: String): String? =
-        getFrom(root(ctx), bookId, lang, text)
+    fun get(ctx: Context, bookId: String, lang: String, text: String, extra: String = ""): String? =
+        getFrom(root(ctx), bookId, lang, text, extra)
 
     /** Wariant testowalny: korzeń katalogu zamiast Context. */
-    internal fun getFrom(root: File, bookId: String, lang: String, text: String): String? {
-        val f = file(root, bookId, lang, text)
+    internal fun getFrom(
+        root: File,
+        bookId: String,
+        lang: String,
+        text: String,
+        extra: String = "",
+    ): String? {
+        val f = file(root, bookId, lang, text, extra)
         // AtomicJson.read: przy uszkodzonym pliku sięga po .bak, zamiast udawać,
         // że tłumaczenia nigdy nie było (wtedy płacisz drugi raz za to samo).
         val body = AtomicJson.read(f) { it }?.takeIf { it.isNotBlank() } ?: return null
@@ -47,16 +55,29 @@ object TranslationStore {
         return body
     }
 
-    fun put(ctx: Context, bookId: String, lang: String, text: String, translation: String) =
-        putInto(root(ctx), bookId, lang, text, translation)
+    fun put(
+        ctx: Context,
+        bookId: String,
+        lang: String,
+        text: String,
+        translation: String,
+        extra: String = "",
+    ) = putInto(root(ctx), bookId, lang, text, translation, extra)
 
     /** Wariant testowalny: korzeń katalogu zamiast Context. */
-    internal fun putInto(root: File, bookId: String, lang: String, text: String, translation: String) {
+    internal fun putInto(
+        root: File,
+        bookId: String,
+        lang: String,
+        text: String,
+        translation: String,
+        extra: String = "",
+    ) {
         if (text.isBlank() || translation.isBlank()) return
         val d = dir(root, bookId)
         runCatching {
             d.mkdirs()
-            AtomicJson.write(file(root, bookId, lang, text), translation)
+            AtomicJson.write(file(root, bookId, lang, text, extra), translation)
         }
         prune(root)
     }

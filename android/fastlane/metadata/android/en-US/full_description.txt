@@ -3,11 +3,11 @@ An EPUB reader with a companion who reads with you — and is not allowed to spo
 No account. No server. No telemetry. Your books, your progress and your API key stay on your phone.
 
 READER
-- EPUB 2 and EPUB 3, illustrations shown where they belong
+- EPUB 2 and EPUB 3, illustrations shown where they belong — by default at the end of a chapter, so opening a chapter spoils nothing (switchable in Settings)
 - pages or continuous scroll, both survive chapter changes
 - library with collections, multi-select, and folder import (one tap for a whole library)
 - full text search inside a book and across the whole library, jumping to the exact line
-- bookmarks with exact position, plus manual "read up to here" / "unread from here" marks
+- bookmarks with exact position, plus manual "read up to here" / "unread from here" marks that stay where you put them
 - built-in text to speech: reads a page aloud and turns the page for you
 - five themes, three fonts, text size, spoiler-safe progress
 - stats: pages, this week, streak, minutes; series are grouped into collections by title
@@ -17,15 +17,22 @@ COMPANION (bring your own key)
 - she sees the book you are reading, reacts to it, argues about characters
 - SPOILER GUARD: she only receives the text you have actually read. Pages you skipped are never in her context, so she cannot leak them even if the model has seen the book during training
 - LOCAL MEMORY: facts, open threads and summaries, on the device. No vector database, no embeddings, nothing leaves the phone except the model call you made
-- PERSONAS: Kaori, or duplicate her card and rewrite it, or describe your own character; the builder also works without an API key
+- MANY PERSONAS, SEPARATE MEMORIES: Kaori, or duplicate her card and rewrite it, or describe your own character. Each persona keeps its own facts, threads and summaries — they never share what they were told, and wiping one leaves the others alone
+- CHAT MEMORY YOU CAN SIZE: send 16k / 64k / 160k / 500k characters of the conversation; what falls out of the window is compressed into a short recap, and a request that does not fit the model window is retried with half the history
 - LOOKS THINGS UP: paste a URL into the chat and she fetches that page and reads it
 - SEES PICTURES: attach a photo, and illustrations from the part you have read go with the text
 - HER LANGUAGE: chips in the chat (auto / EN / PL / JA) change her answer language for this conversation
+- DICTATE: speak your message with the phone's own speech recognizer, in the language of the chat
 
 TRANSLATION
 - one tap in the reader translates the page you are looking at or the whole chapter, into 19 languages
+- LITERARY TRANSLATION, not word-for-word: idioms, slang and wordplay are rendered by meaning; the narrator keeps their voice, dialogue keeps its attitude, long sentences are rebuilt
+- Japanese names and honorifics (onii-chan, onee-chan, senpai, -san...) stay exactly as written
+- COPY-EDIT PASS on by default: a second pass rewrites the draft into natural prose (2× cost, can be switched off)
+- GLOSSARY: pin a name or term once — for this book or all books — and every translation uses it
+- translation thinks first (the same Thinking switch as the chat), so it drifts back to machine translation less
 - the app tells you roughly how many tokens it will cost before you spend anything
-- long chapters are split into chunks, so nothing gets cut off
+- long chapters are split into token-sized chunks, so nothing gets cut off
 - results are cached on the device: the same text never costs twice, and Settings shows the size with a Clear button
 - READ opens the translated chapter in the reader as its own document (pagination, page counter, TTS) while the original book stays untouched
 
@@ -38,7 +45,7 @@ WHAT IT DOES NOT DO
 - no cloud, no sync, no account
 - no bundled model: your key, your bill
 - no DRM: plain EPUB 2/3 only (no PDF, MOBI, AZW3, CBZ)
-- no speech input, no voice chat (TTS only reads aloud)
+- no voice chat: TTS reads aloud and you can dictate with the system speech recognizer, but there is no spoken conversation
 - translation is per page or per chapter on request, not a whole-book batch
 
 GOOD TO KNOW

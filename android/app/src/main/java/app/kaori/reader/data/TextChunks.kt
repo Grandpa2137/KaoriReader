@@ -47,4 +47,61 @@ object TextChunks {
         if (sb.isNotBlank()) out.add(sb.toString())
         return out.ifEmpty { listOf(text) }
     }
+
+    /**
+     * Splits text by paragraph into chunks that fit [maxTokens].
+     *
+     * For translation: a chunk must not be so large that the answer will not fit in
+     * `max_tokens` (a translation can be longer than the original, and in Chinese or
+     * Japanese one character is nearly one token). Too big a chunk = a sentence cut off.
+     */
+    fun splitByTokens(text: String, maxTokens: Int = 1800): List<String> {
+        val out = ArrayList<String>()
+        val sb = StringBuilder()
+        fun flush() {
+            if (sb.isNotBlank()) {
+                out.add(sb.toString().trim())
+                sb.setLength(0)
+            }
+        }
+        for (raw in text.split("\n\n")) {
+            val para = raw.trim()
+            if (para.isEmpty()) continue
+            if (estimateTokens(para) > maxTokens) {
+                flush()
+                // One monster paragraph — cut near a sentence boundary, never mid-word.
+                var rest = para
+                while (rest.isNotEmpty() && estimateTokens(rest) > maxTokens) {
+                    val hard = cutPoint(rest, maxTokens)
+                    val soft = rest.lastIndexOfAny(
+                        charArrayOf('.', '!', '?', '。', '！', '？', '…', '\n', '”', '"'),
+                        (hard - 1).coerceAtLeast(0),
+                    )
+                    val at = if (soft > hard / 2) soft + 1 else hard
+                    out.add(rest.substring(0, at).trim())
+                    rest = rest.substring(at).trim()
+                }
+                if (rest.isNotEmpty()) sb.append(rest)
+                continue
+            }
+            if (sb.isNotEmpty() &&
+                estimateTokens(sb.toString()) + estimateTokens(para) + 2 > maxTokens
+            ) flush()
+            if (sb.isNotEmpty()) sb.append("\n\n")
+            sb.append(para)
+        }
+        flush()
+        return out.ifEmpty { listOf(text) }
+    }
+
+    /** Index at which the token estimate goes over [maxTokens]. */
+    private fun cutPoint(text: String, maxTokens: Int): Int {
+        var ascii = 0
+        var wide = 0
+        for (i in text.indices) {
+            if (text[i].code < 128) ascii++ else wide++
+            if (ascii / 4 + wide + 1 > maxTokens) return (i + 1).coerceAtMost(text.length)
+        }
+        return text.length
+    }
 }

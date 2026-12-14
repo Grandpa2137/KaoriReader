@@ -66,6 +66,7 @@ import app.kaori.reader.data.Book
 import app.kaori.reader.data.BookMeta
 import app.kaori.reader.data.Bookmark
 import app.kaori.reader.data.BookmarksStore
+import app.kaori.reader.data.Chapter
 import app.kaori.reader.data.ChapterImage
 import app.kaori.reader.data.ReadRanges
 import app.kaori.reader.ui.theme.AllFonts
@@ -123,6 +124,9 @@ fun ReaderScreen(
     onMarkUnreadFrom: (Int) -> Unit = {},
     /** Otwarcie przetłumaczonego rozdziału jako osobnego dokumentu (oryginał zostaje). */
     onReadTranslated: (lang: String, text: String, chapterIndex: Int) -> Unit = { _, _, _ -> },
+    /** Ilustracje za tekstem rozdziału — nic nie widać, zanim się nie doczyta.
+     *  Parser EPUB-a dokleja ilustracje z osobnych stron na początek rozdziału (offset 0). */
+    imagesAtEnd: Boolean = false,
 ) {
     val p = LocalPalette.current
     val chapter = book.chapters.getOrNull(chapterIndex)
@@ -176,6 +180,12 @@ fun ReaderScreen(
     var translateWholeChapter by remember { mutableStateOf(false) }
     var translateStep by remember { mutableStateOf(0) }
     var translateTotal by remember { mutableStateOf(0) }
+    // Drugi przebieg — redakcja gotowego tłumaczenia (lepsze zdania, 2× koszt).
+    // Domyślnie WŁĄCZONA: bez niej pierwszy przebieg bywa sztywny i dosłowny.
+    var translatePolish by remember { mutableStateOf(true) }
+    // Słowniczek tłumacza: nazwy własne i terminy, które mają brzmieć tak samo zawsze.
+    var showGlossary by remember { mutableStateOf(false) }
+    var glossaryTick by remember { mutableStateOf(0) }
     // Ręczne znaczniki: czytanie na dwóch urządzeniach albo powrót po roku.
     var showMarks by remember { mutableStateOf(false) }
     // Wybór języka docelowego — lista, nie trzy stałe chipy.
@@ -201,6 +211,47 @@ fun ReaderScreen(
     )
     val scope = rememberCoroutineScope()
     val paginationKey = "${book.id}|${font.id}|$fontSize|$areaW|$areaH|$scrollMode"
+
+    // Słowniczek czytamy z dysku tylko wtedy, gdy się zmienił (albo zmieniła się książka).
+    var glossary by remember(book.id, glossaryTick) {
+        mutableStateOf(app.kaori.reader.data.GlossaryStore.load(ctx, book.id))
+    }
+
+    // Jedno miejsce, które robi wywołanie tłumaczenia: cache → model → cache zapisany.
+    suspend fun runTranslate(src: String, lang: String) {
+        val polish = translatePolish
+        val extra = app.kaori.reader.data.GlossaryStore.cacheKey(glossary) +
+            if (polish) "|p" else ""
+        val cached = withContext(Dispatchers.IO) {
+            app.kaori.reader.data.TranslationStore.get(ctx, book.id, lang, src, extra)
+        }
+        if (cached != null) {
+            translated = cached
+            translateCached = true
+            return
+        }
+        translateCached = false
+        translateBusy = true
+        val res = app.kaori.reader.data.KaoriEngine.translate(
+            apiKey = apiKey,
+            config = config,
+            text = src,
+            target = lang,
+            glossary = glossary,
+            polish = polish,
+            onProgress = { d, t ->
+                translateStep = d
+                translateTotal = t
+            },
+        )
+        res.onSuccess { text ->
+            translated = text
+            withContext(Dispatchers.IO) {
+                app.kaori.reader.data.TranslationStore.put(ctx, book.id, lang, src, text, extra)
+            }
+        }.onFailure { translateErr = it.message ?: "couldn't translate" }
+        translateBusy = false
+    }
 
     LaunchedEffect(paginationKey) {
         // W trybie ciągłego scrolla pages nie są do niczego potrzebne.
@@ -231,17 +282,24 @@ fun ReaderScreen(
     }
 
     val allRaw = pagesByChapter
+    // Ilustracje z osobnych stron EPUB-a parser dokleja na początek rozdziału (offset 0).
+    // „Na końcu" przenosi je za tekst — zero spoilerów przy otwarciu rozdziału.
+    fun imagesFor(ch: Chapter): List<ChapterImage> =
+        if (!imagesAtEnd) ch.images
+        else ch.images.map { it.copy(offset = ch.text.length) }
+
     // Ilustracja dostaje własną stronę tam, gdzie stała w rozdziale. Bez tego
     // EPUB gubił all grafiki (parser ich nawet nie zapisywał).
-    val all = remember(allRaw, book.chapters) {
+    val all = remember(allRaw, book.chapters, imagesAtEnd) {
         allRaw?.mapIndexed { i, pages ->
-            interleaveImages(pages, book.chapters.getOrNull(i)?.images.orEmpty())
+            val ch = book.chapters.getOrNull(i)
+            interleaveImages(pages, if (ch == null) emptyList() else imagesFor(ch))
         }
     }
     val chapterPages = all?.getOrNull(chapterIndex)
-    val imagesByOffset = remember(chapterIndex, book.id, chapterPages?.size) {
-        book.chapters.getOrNull(chapterIndex)?.images
-            ?.associate { it.offset to it.path } ?: emptyMap()
+    // Lista ilustracji tego rozdziału — w tej samej kolejności, w jakiej stoją strony.
+    val chapterImages = remember(chapterIndex, book.id, imagesAtEnd) {
+        book.chapters.getOrNull(chapterIndex)?.let { imagesFor(it) } ?: emptyList()
     }
     val safePage = page.coerceIn(0, (chapterPages?.lastIndex ?: 0).coerceAtLeast(0))
     val pageOffset = remember(all, chapterIndex, chapterPages?.size) {
@@ -465,7 +523,7 @@ fun ReaderScreen(
                 val ch = book.chapters[target]
                 listState.scrollToItem(target, s.third.coerceAtLeast(0))
                 if (s.second >= 0) {
-                    val seg = scrollSegments(ch.text, ch.images)
+                    val seg = scrollSegments(ch.text, imagesFor(ch))
                         .filterIsInstance<ScrollSeg.Text>()
                         .lastOrNull { it.start <= s.second }
                     // Czekamy, aż kawałek z trafieniem zostanie położony i poda szerokość.
@@ -563,8 +621,8 @@ fun ReaderScreen(
                 contentPadding = PaddingValues(horizontal = 24.dp, vertical = 6.dp),
             ) {
                 itemsIndexed(book.chapters) { i, ch ->
-                    val segs = remember(i, ch.text, ch.images) {
-                        scrollSegments(ch.text, ch.images)
+                    val segs = remember(i, ch.text, ch.images, imagesAtEnd) {
+                        scrollSegments(ch.text, imagesFor(ch))
                     }
                     Column(Modifier.fillMaxWidth()) {
                         Text(
@@ -619,8 +677,9 @@ fun ReaderScreen(
             PageView(
                 pages = chapterPages,
                 page = safePage,
-                imageOf = { p ->
-                    if (p != null && p.text == IMAGE_PAGE) imagesByOffset[p.start] else null
+                imageOf = { pg ->
+                    val i = pg?.img ?: -1
+                    if (i >= 0) chapterImages.getOrNull(i)?.path else null
                 },
                 onPage = { page = it },
                 onPrev = {
@@ -976,7 +1035,6 @@ fun ReaderScreen(
                 else -> pageText
             }
             val estTokens = app.kaori.reader.data.KaoriEngine.estimateTokens(source)
-            val estOut = (estTokens / 2).coerceAtLeast(1)
             AlertDialog(
                 onDismissRequest = { showTranslate = false },
                 containerColor = p.uiBg,
@@ -1006,6 +1064,30 @@ fun ReaderScreen(
                                 }
                             }
                         }
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (translatePolish) p.accent.copy(alpha = 0.18f) else p.uiSurface
+                                    )
+                                    .clickable { translatePolish = !translatePolish }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    if (translatePolish) "✓ copy-edit" else "copy-edit",
+                                    color = if (translatePolish) p.accent else p.textMuted,
+                                    fontSize = 10.sp,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                "second pass — better sentences, 2× cost",
+                                color = p.textDim,
+                                fontSize = 8.5.sp,
+                            )
+                        }
                         Spacer(Modifier.height(10.dp))
                         Text("INTO", color = p.textDim, fontSize = 8.5.sp, letterSpacing = 1.sp)
                         Spacer(Modifier.height(5.dp))
@@ -1022,11 +1104,32 @@ fun ReaderScreen(
                             Spacer(Modifier.weight(1f))
                             Text("change ▾", color = p.accent, fontSize = 10.sp)
                         }
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(p.uiSurface)
+                                .clickable { showGlossary = true }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                if (glossary.isEmpty()) "Glossary (empty)"
+                                else "Glossary · ${glossary.size}",
+                                color = p.text,
+                                fontSize = 11.sp,
+                            )
+                            Spacer(Modifier.weight(1f))
+                            Text("edit ▾", color = p.accent, fontSize = 10.sp)
+                        }
                         Spacer(Modifier.height(10.dp))
                         Text(
                             if (source.isBlank()) "Nothing to translate here."
-                            else "${source.length} characters · about $estTokens tokens in, " +
-                                "up to $estOut out — charged by your own API provider.",
+                            else "${source.length} characters · about " +
+                                "${if (translatePolish) estTokens * 2 else estTokens} tokens" +
+                                (if (translatePolish) " (two passes)" else "") +
+                                " — charged by your own API provider.",
                             color = p.textDim,
                             fontSize = 9.5.sp,
                             lineHeight = 14.sp,
@@ -1043,40 +1146,9 @@ fun ReaderScreen(
                             translateFrom = source
                             translateStep = 0
                             translateTotal = 0
-                            val bookIdForCache = book.id
+                            val src = source
                             val lang = translateTo
-                            scope.launch {
-                                // Najpierw dysk: ten sam tekst w tym samym języku nie kosztuje drugi raz.
-                                val cached = withContext(Dispatchers.IO) {
-                                    app.kaori.reader.data.TranslationStore
-                                        .get(ctx, bookIdForCache, lang, source)
-                                }
-                                if (cached != null) {
-                                    translated = cached
-                                    translateCached = true
-                                    return@launch
-                                }
-                                translateCached = false
-                                translateBusy = true
-                                val res = app.kaori.reader.data.KaoriEngine.translate(
-                                    apiKey = apiKey,
-                                    config = config,
-                                    text = source,
-                                    target = lang,
-                                    onProgress = { d, t ->
-                                        translateStep = d
-                                        translateTotal = t
-                                    },
-                                )
-                                res.onSuccess { text ->
-                                    translated = text
-                                    withContext(Dispatchers.IO) {
-                                        app.kaori.reader.data.TranslationStore
-                                            .put(ctx, bookIdForCache, lang, source, text)
-                                    }
-                                }.onFailure { translateErr = it.message ?: "couldn't translate" }
-                                translateBusy = false
-                            }
+                            scope.launch { runTranslate(src, lang) }
                         }
                     ) {
                         Text(
@@ -1121,38 +1193,7 @@ fun ReaderScreen(
                                             translateStep = 0
                                             translateTotal = 0
                                             val src = translateFrom
-                                            val bookIdForCache = book.id
-                                            scope.launch {
-                                                val cached = withContext(Dispatchers.IO) {
-                                                    app.kaori.reader.data.TranslationStore
-                                                        .get(ctx, bookIdForCache, lang, src)
-                                                }
-                                                if (cached != null) {
-                                                    translated = cached
-                                                    translateCached = true
-                                                    return@launch
-                                                }
-                                                translateCached = false
-                                                translateBusy = true
-                                                val res = app.kaori.reader.data.KaoriEngine.translate(
-                                                    apiKey = apiKey,
-                                                    config = config,
-                                                    text = src,
-                                                    target = lang,
-                                                    onProgress = { d, t ->
-                                                        translateStep = d
-                                                        translateTotal = t
-                                                    },
-                                                )
-                                                res.onSuccess { text ->
-                                                    translated = text
-                                                    withContext(Dispatchers.IO) {
-                                                        app.kaori.reader.data.TranslationStore
-                                                            .put(ctx, bookIdForCache, lang, src, text)
-                                                    }
-                                                }.onFailure { translateErr = it.message ?: "couldn't translate" }
-                                                translateBusy = false
-                                            }
+                                            scope.launch { runTranslate(src, lang) }
                                         }
                                     }
                                     .padding(horizontal = 10.dp, vertical = 9.dp),
@@ -1167,6 +1208,128 @@ fun ReaderScreen(
                 },
                 confirmButton = {
                     TextButton(onClick = { showLangPicker = false }) { Text("Close") }
+                },
+            )
+        }
+
+        // --- słowniczek tłumacza: nazwy własne i terminy ---
+        if (showGlossary) {
+            var from by remember { mutableStateOf("") }
+            var to by remember { mutableStateOf("") }
+            var asGlobal by remember { mutableStateOf(false) }
+            AlertDialog(
+                onDismissRequest = { showGlossary = false },
+                containerColor = p.uiBg,
+                title = { Text("Glossary", fontSize = 15.sp) },
+                text = {
+                    Column {
+                        Text(
+                            "Names and terms — the translator will use them exactly as written here. " +
+                                "\"all books\" means the entry works in every book.",
+                            color = p.textDim,
+                            fontSize = 9.5.sp,
+                            lineHeight = 13.sp,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        if (glossary.isEmpty()) {
+                            Text("empty — add the first entry", color = p.textDim, fontSize = 10.sp)
+                        } else {
+                            LazyColumn(Modifier.heightIn(max = 220.dp)) {
+                                items(glossary.size) { i ->
+                                    val e = glossary[i]
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(Modifier.weight(1f)) {
+                                            Text(
+                                                "${e.from}  →  ${e.to}",
+                                                color = p.text,
+                                                fontSize = 11.sp,
+                                            )
+                                            if (e.global) {
+                                                Text(
+                                                    "all books",
+                                                    color = p.accent,
+                                                    fontSize = 8.5.sp,
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            "✕",
+                                            color = p.textMuted,
+                                            fontSize = 12.sp,
+                                            modifier = Modifier
+                                                .clickable {
+                                                    val next = glossary.filterIndexed { j, _ -> j != i }
+                                                    glossary = next
+                                                    glossaryTick++
+                                                    app.kaori.reader.data.GlossaryStore.save(ctx, book.id, next)
+                                                }
+                                                .padding(6.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedTextField(
+                                value = from,
+                                onValueChange = { from = it },
+                                singleLine = true,
+                                label = { Text("as written", fontSize = 9.sp) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = to,
+                                onValueChange = { to = it },
+                                singleLine = true,
+                                label = { Text("translation", fontSize = 9.sp) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (asGlobal) p.accent.copy(alpha = 0.18f) else p.uiSurface
+                                    )
+                                    .clickable { asGlobal = !asGlobal }
+                                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    if (asGlobal) "✓ all books" else "this book only",
+                                    color = if (asGlobal) p.accent else p.textMuted,
+                                    fontSize = 9.5.sp,
+                                )
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Box(
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(p.accent.copy(alpha = 0.2f))
+                                    .clickable(enabled = from.isNotBlank() && to.isNotBlank()) {
+                                        val entry = app.kaori.reader.data.GlossaryEntry(
+                                            from.trim(), to.trim(), asGlobal,
+                                        )
+                                        val next = glossary
+                                            .filterNot { it.from.equals(entry.from, ignoreCase = true) } + entry
+                                        glossary = next
+                                        glossaryTick++
+                                        app.kaori.reader.data.GlossaryStore.save(ctx, book.id, next)
+                                        from = ""
+                                        to = ""
+                                    }
+                                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                            ) { Text("+ add", color = p.accent, fontSize = 10.sp) }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showGlossary = false }) { Text("Close") }
                 },
             )
         }
@@ -1318,7 +1481,7 @@ private object PaginationCache {
 }
 
 /** Jedna strona czytnika: tekst i offset w rozdziale (potrzebny do blokady spoilerów). */
-internal data class Page(val text: String, val start: Int)
+internal data class Page(val text: String, val start: Int, val img: Int = -1)
 
 /** Znacznik pages, na której jest sam obrazek — nie da się go pomylić z tekstem. */
 private const val IMAGE_PAGE = "\u0001img"
@@ -1359,13 +1522,13 @@ private fun interleaveImages(pages: List<Page>, images: List<ChapterImage>): Lis
     var next = 0
     for (p in pages) {
         while (next < images.size && images[next].offset <= p.start) {
-            out += Page(IMAGE_PAGE, images[next].offset)
+            out += Page(IMAGE_PAGE, images[next].offset, next)
             next++
         }
         out += p
     }
     while (next < images.size) {
-        out += Page(IMAGE_PAGE, images[next].offset)
+        out += Page(IMAGE_PAGE, images[next].offset, next)
         next++
     }
     return out
@@ -1495,6 +1658,8 @@ fun SettingsScreen(
     onMemory: () -> Unit,
     strictRole: Boolean,
     onStrictRole: (Boolean) -> Unit,
+    imagesAtEnd: Boolean = true,
+    onImagesAtEnd: (Boolean) -> Unit = {},
     baseUrl: String,
     model: String,
     onModelConfig: (String, String) -> Unit,
@@ -1633,6 +1798,23 @@ fun SettingsScreen(
                 ModeChip("On", spoilerGuard, p) { onSpoilerGuard(true) }
                 Spacer(Modifier.width(6.dp))
                 ModeChip("Off", !spoilerGuard, p) { onSpoilerGuard(false) }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Illustrations at the end of a chapter", color = p.text, fontSize = 12.sp)
+                    Text(
+                        if (imagesAtEnd) "after the text — nothing spoils the chapter when you open it"
+                        else "at the start of the chapter, like in the printed book",
+                        color = p.textDim,
+                        fontSize = 10.sp,
+                    )
+                }
+                ModeChip("End", imagesAtEnd, p) { onImagesAtEnd(true) }
+                Spacer(Modifier.width(6.dp))
+                ModeChip("Start", !imagesAtEnd, p) { onImagesAtEnd(false) }
             }
 
             Spacer(Modifier.height(14.dp))

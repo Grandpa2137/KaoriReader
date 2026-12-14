@@ -192,11 +192,17 @@ private fun KaoriApp() {
      * żeby Kaori nie straciła nagle tego, co już o książce wiedziała.
      */
     fun seedRead(b: Book) {
+        // Migracja robi się RAZ. Wpis z readInit albo z niepustymi zakresami jest
+        // już po niej — inaczej „Mark unread from here" wracało przy każdym
+        // otwarciu książki (cały rozdział znowu zaznaczony).
         val p = progress[b.id] ?: return
-        if (p.read.isNotEmpty() || p.updated <= 0L) return
+        if (p.readInit || p.read.isNotEmpty() || p.updated <= 0L) return
         val seeded = ReadRanges.seedTo(b, p.chapter)
-        if (seeded.isEmpty()) return
-        val entry = p.copy(read = seeded, updated = System.currentTimeMillis())
+        val entry = p.copy(
+            read = seeded,
+            readInit = true,
+            updated = System.currentTimeMillis(),
+        )
         progress = progress + (b.id to entry)
         scope.launch(Dispatchers.IO) { ProgressStore.save(ctx, b.id, entry) }
     }
@@ -596,6 +602,7 @@ private fun KaoriApp() {
                         initialAddr = progress[current!!.id]?.addr ?: 0,
                         initialScrollOffset = progress[current!!.id]?.scrollOffset ?: 0,
                         initialSeek = pendingSeek,
+                        imagesAtEnd = settings.imagesAtEnd,
                     )
                 }
 
@@ -727,6 +734,8 @@ private fun KaoriApp() {
             },
                                 spoilerGuard = settings.spoilerGuard,
                                 onSpoilerGuard = { scope.launch { store.setSpoilerGuard(it) } },
+                                imagesAtEnd = settings.imagesAtEnd,
+                                onImagesAtEnd = { scope.launch { store.setImagesAtEnd(it) } },
                                 onExportBackup = { backupSave.launch("kaori-backup.json") },
                                 onImportBackup = { backupOpen.launch(arrayOf("application/json", "text/plain", "*/*")) },
                                 personaName = persona.name,

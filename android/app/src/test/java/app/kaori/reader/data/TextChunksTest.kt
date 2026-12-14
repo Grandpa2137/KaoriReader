@@ -59,4 +59,33 @@ class TextChunksTest {
         val joined = parts.joinToString("\n\n")
         (1..50).forEach { assertTrue(joined.contains("Paragraph $it body text.")) }
     }
+
+    @Test
+    fun `token split keeps a short text in one chunk`() {
+        val parts = TextChunks.splitByTokens("Hello there.\n\nSecond paragraph.")
+        assertEquals(1, parts.size)
+    }
+
+    @Test
+    fun `token split never exceeds the token budget`() {
+        // CJK: one character is nearly one token, so a character-based limit would lie.
+        val text = (1..40).joinToString("\n\n") { "世界は広い、そして物語は続いていく。".repeat(10) }
+        val parts = TextChunks.splitByTokens(text, maxTokens = 500)
+        assertTrue("musi być więcej niż jeden kawałek", parts.size > 1)
+        parts.forEach {
+            assertTrue("kawałek <= 500 tokenów", TextChunks.estimateTokens(it) <= 520)
+        }
+        // nic nie zginęło
+        val joined = parts.joinToString("")
+        assertEquals(text.replace("\n", ""), joined.replace("\n", ""))
+    }
+
+    @Test
+    fun `token split cuts a monster paragraph on a sentence boundary`() {
+        val text = (1..80).joinToString(" ") { "Sentence number $it, long enough to matter." }
+        val parts = TextChunks.splitByTokens(text, maxTokens = 200)
+        assertTrue(parts.size > 1)
+        val joined = parts.joinToString(" ")
+        (1..80).forEach { assertTrue(joined.contains("Sentence number $it,")) }
+    }
 }

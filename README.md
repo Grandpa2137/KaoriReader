@@ -27,14 +27,17 @@ your phone.
 ## What it does
 
 **Reader**
-- EPUB 2/3 with illustrations in place (inline in scroll mode, full-page in page mode)
+- EPUB 2/3 with illustrations — inline in scroll mode, a full page in page mode. By default they
+  sit **at the end of a chapter**, so opening a chapter spoils nothing; Settings → Reading →
+  Illustrations switches them back to the start (the order in the printed book)
 - two reading modes: pages or continuous scroll, both surviving chapter boundaries
 - library with collections, multi-select, folder import (SAF)
 - full-text search **inside a book** and **across the whole library**, jumping to the exact line
 - bookmarks with exact position, reading progress that never gets lost
 - built-in TTS: reads a page aloud and turns to the next one
 - **reading marks**: long-press the title in the reader to declare "read up to here" or
-  "unread from here" — for the days you read the same book somewhere else
+  "unread from here" — for the days you read the same book somewhere else. The mark stays
+  where you put it: it is not re-added when you open the book again
 - **stats that mean something**: pages read, this week, streak in days, minutes, and how much
   of it you spent with her
 - **auto-collections**: the library groups series by title (tomes, "Vol. 3", "fixed" suffixes),
@@ -55,7 +58,7 @@ text. Nothing sped up — that is her typing, on a real phone.*
   Anything outside your LAN must be `https`, and the app refuses plain http to the internet
   before a single byte leaves the phone
 - **she thinks before she answers** — on DeepSeek (`thinking`) and on OpenRouter (`reasoning`), chat
-  only; translation and memory stay cheap. It is a **setting you can switch off** — and the
+  and translation; memory updates stay cheap. It is a **setting you can switch off** — and the
   toggle only appears on providers that actually have such a field, so nobody is promised a
   switch that does nothing. The clock is also given to her as ready-made numbers, so she stops
   inventing "17 minutes ago"
@@ -67,7 +70,10 @@ text. Nothing sped up — that is her typing, on a real phone.*
   (no vector database, no embeddings, no network beyond the model call)
 - **personas** — Kaori (built in) or your own: name, emoji, language, tone, rules.
   A description is enough; the model fills in the rest. Or duplicate Kaori's card and rewrite
-  it — it lands in the editor as plain text, not as a locked black box
+  it — it lands in the editor as plain text, not as a locked black box. Keep as many as you
+  like and switch in Settings → Persona: **each persona has its own memory** (facts, open
+  threads, summaries are stored per persona), so they never share what they were told and
+  wiping one leaves the others alone
 - **she can look things up** — paste a URL into the chat and she fetches and reads that page
   (plain HTML, or data hidden in the page's JSON), so you can ask about an article without
   copying it by hand. Only `https://` links are fetched, and never an address from your own
@@ -77,13 +83,33 @@ text. Nothing sped up — that is her typing, on a real phone.*
 - **she can see pictures** — attach a photo to a message, and book illustrations from the part
   you have already read are sent along with the text, so she comments on the image itself
 - **translate the page or the whole chapter** — the 文 button in the reader sends what you are
-  looking at to the model with a plain "translate this" instruction (no persona, no memory, no
-  spoilers). Long chapters are split into chunks so the answer is not cut off, and the dialog
-  tells you **how many tokens it will cost** before you spend anything. The result opens on its
-  own full screen in your reading font, with copy to clipboard and **19 languages** to pick from.
-  Translations are **cached on the device**: the same text and language never costs twice, the
-  header says `saved, 0 tokens`, and Settings shows how much space they take (with a Clear button).
-  Tap **Read** and the translated chapter opens in the reader as its own document — real pagination,
+  looking at to the model (no persona, no memory, no spoilers). It is not a literal "translate
+  this": the prompt is written as a **literary translator of light novels** —
+  - idioms, slang and wordplay are rendered by their effect, not their words (*高嶺の花* →
+    "out of my league", *キラキラ女子* → "the sparkly popular-girl type"); a Japanese saying
+    named out loud gets the target-language idiom, never a literal picture with an explanation
+  - the narrator keeps their voice (casual, witty teenager — no "obstruct", "indulge",
+    "descended"), dialogue keeps its attitude, long sentences are rebuilt and split
+  - Japanese **names and honorifics stay exactly as written** — `-san`, `-chan`, `-kun`,
+    `-sama`, `senpai`, `onii-chan`, `onee-chan`, `ojisan` — in Japanese name order; never
+    "Mr.", "big brother"
+  - **token-sized chunks** (not character-sized), and the tail of the previous chunk rides
+    along as read-only context, so names, tone and pronouns do not change halfway through
+  - translation **thinks first** — the same Thinking switch as the chat (on DeepSeek and
+    OpenRouter); without it models drift back to MTL
+  - **copy-edit pass**, on by default: a second call rewrites the finished draft into natural
+    prose — fixing calques, stiff sentences, repeated pronouns and flat dialogue. It costs 2×,
+    one tap to switch off
+- **translator glossary** — pin a term once (a name, a title, an honorific, a skill) and every
+  translation uses it exactly as written. Entries can be for this book only or for all books;
+  only the ones that actually appear in the text are sent. Editing the glossary re-translates
+  (the cache key includes it), and a name you never put in stays untouched
+- the dialog tells you **how many tokens it will cost** before you spend anything
+- the result opens on its own full screen in your reading font, with copy to clipboard and
+  **19 languages** to pick from. Translations are **cached on the device**: the same text, language
+  and glossary never costs twice, the header says `saved, 0 tokens`, and Settings shows how much
+  space they take (with a Clear button)
+- Tap **Read** and the translated chapter opens in the reader as its own document — real pagination,
   chapter title, page counter and TTS — while the original book is left completely untouched;
   the back arrow returns you to where you were in the original
 - **her language** — chips in the chat (auto / EN / PL / JA) change the language she answers in,
@@ -101,6 +127,11 @@ text. Nothing sped up — that is her typing, on a real phone.*
 - **cheap long chats** — the system prompt is byte-identical on every turn, so your provider's
   prompt cache survives: you pay full price for the persona once, then mostly for the new tokens.
   The clock and the language hint ride at the end of your message, where they cannot break it
+- **chat memory you can size** — Settings → Chat memory: 16k / 64k / 160k / 500k characters of the
+  conversation are sent (16k is the cheapest default, about 50 messages; 500k is a whole long
+  conversation). Whatever falls out of the window is not just dropped — a short compressed recap
+  of it goes along as memory. If a request does not fit the model's window, the app retries with
+  half the history instead of failing
 - strict in-character mode: no "as an AI", no meta-commentary, no lists
 - every reply is written in her voice; translation or language switching happens only when you
   ask for it in the message
@@ -122,8 +153,9 @@ text. Nothing sped up — that is her typing, on a real phone.*
 
 **Your data**
 - export/import backup of progress, collections, bookmarks and stats (JSON)
-- memories are viewable and deletable one by one, or wiped entirely
+- memories are viewable and deletable one by one, or wiped entirely — per persona
 - translations are cached on the phone and can be cleared from Settings at any time
+- the translator glossary (and everything else) is plain JSON on the phone, never uploaded
 - API keys encrypted with Android Keystore, `allowBackup=false`
 - every JSON store is written **atomically** (flushed to `tmp`, then renamed; the previous
   version kept as `.bak`), and if a file will not parse the app **loads the `.bak` and repairs
@@ -217,9 +249,10 @@ cd android
 ./gradlew testReleaseUnitTest
 ```
 
-The suite (115 tests) covers the parts that must not break: `ReadRanges` (the spoiler guard —
+The suite (123 tests) covers the parts that must not break: `ReadRanges` (the spoiler guard —
 ranges, merging, gaps, the 400-range cap and `textOf`), `TextChunks` (token estimate and
-chapter splitting, so a long chapter is never cut in half), `Endpoints` (https everywhere,
+chapter splitting — both by characters and by tokens, so a long chapter is never cut in half
+and a CJK chunk never overflows the answer budget), `Endpoints` (https everywhere,
 plain http only on private hosts — including the ranges just outside the private blocks),
 `detectLang` (which language the last message is in), `testVerdict` (what "Test connection"
 says for 401, no credit, wrong model, rate limit and an unknown error — and that a plain
@@ -229,7 +262,9 @@ and the data layer —
 `AtomicJson` (temp file + rename, `.bak` of the previous version, recovery from `.bak` when the
 main file is broken, quarantine when both are), `ProgressStore`
 (corrupt JSON is set aside instead of being overwritten with an empty map),
-`TranslationStore` (cache keys, no leaking between books), `imagesVisible`
+`TranslationStore` (cache keys, no leaking between books), `GlossaryTest` (the glossary cache
+key: same entries give the same key, different order does not matter, changing a term changes
+the key), `imagesVisible`
 (illustrations obey the same rule as the text: guard off → whole book, read ranges → only what
 sits inside them, no ranges yet → up to the current chapter) and `Backup.readRanges`
 (what a restored backup is allowed to mark as read).
@@ -279,7 +314,10 @@ Being explicit here saves everyone a review comment:
 - **no bundled model.** You bring the key, so there is no subscription and nothing to break
   when someone else's pricing changes.
 - **no DRM.** It opens normal, unencrypted EPUB 2/3 files. PDF, MOBI, AZW3 and CBZ are not supported.
-- **no voice.** Text to speech reads the book aloud, but there is no speech input and no voice chat.
+- **no voice chat.** Text to speech reads the book aloud, and for your own messages you can
+  dictate with your phone's speech recognizer (in the language of the chat chips: EN / PL / JA) —
+  the app asks the system recognizer, it has no microphone permission of its own. There is no
+  spoken conversation.
 - **translation is per page or per chapter**, on request. There is no "translate the whole book
   in one go" button: that is dozens of calls and a bill, and it belongs on a desktop.
 - **the companion is not a search engine.** She reads what you paste and what you have read;

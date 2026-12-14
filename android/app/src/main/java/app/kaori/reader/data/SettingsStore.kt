@@ -21,6 +21,8 @@ data class AppSettings(
     val apiKey: String = "",
     /** Kaori zna tylko przeczytane kawałki książki. */
     val spoilerGuard: Boolean = true,
+    /** Ilustracje za tekstem rozdziału — nic nie spoileruje przy otwarciu rozdziału. */
+    val imagesAtEnd: Boolean = true,
     /** Adres API dostawcy (OpenAI-compatible) i nazwa modelu. */
     val baseUrl: String = "https://api.deepseek.com",
     val model: String = "deepseek-flash",
@@ -57,6 +59,7 @@ class SettingsStore(private val context: Context) {
         val scroll = androidx.datastore.preferences.core.booleanPreferencesKey("scroll_mode")
         val apiKey = stringPreferencesKey("api_key")
         val spoiler = androidx.datastore.preferences.core.booleanPreferencesKey("spoiler_guard")
+        val imagesAtEnd = androidx.datastore.preferences.core.booleanPreferencesKey("images_at_end")
         val baseUrl = stringPreferencesKey("llm_base_url")
         val model = stringPreferencesKey("llm_model")
         val strict = androidx.datastore.preferences.core.booleanPreferencesKey("strict_role")
@@ -73,6 +76,7 @@ class SettingsStore(private val context: Context) {
             scrollMode = p[Keys.scroll] ?: false,
             apiKey = SecureKey.decrypt(p[Keys.apiKey] ?: ""),
             spoilerGuard = p[Keys.spoiler] ?: true,
+            imagesAtEnd = p[Keys.imagesAtEnd] ?: true,
             baseUrl = p[Keys.baseUrl] ?: "https://api.deepseek.com",
             model = p[Keys.model] ?: "deepseek-flash",
             strictRole = p[Keys.strict] ?: true,
@@ -98,6 +102,7 @@ class SettingsStore(private val context: Context) {
         return true
     }
     suspend fun setSpoilerGuard(v: Boolean) = put { it[Keys.spoiler] = v }
+    suspend fun setImagesAtEnd(v: Boolean) = put { it[Keys.imagesAtEnd] = v }
     suspend fun setBaseUrl(v: String) = put { it[Keys.baseUrl] = v.trim() }
     suspend fun setModel(v: String) = put { it[Keys.model] = v.trim() }
     suspend fun setStrictRole(v: Boolean) = put { it[Keys.strict] = v }
